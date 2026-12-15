@@ -577,6 +577,10 @@ func (server *Server) handleFileBrowser(rw http.ResponseWriter, req *http.Reques
 			// the file as base64; a size limit (max=) or a piece (offset=, length=) can be asked for (package fileload)
 			fileload.Serve(rw, req, path)
 		} else if query == "zip" {
+			if utils.IsFile(path) {
+				serveFileDownload(rw, req, homedir, path) // a file is downloaded as it is, not with the folder it is in
+				return
+			}
 			parentDir := filepath.Dir(homedir)	// get parent of homedir
 			filename := strings.TrimPrefix(path, parentDir+"/")
 			// Set the content type and attachment header
