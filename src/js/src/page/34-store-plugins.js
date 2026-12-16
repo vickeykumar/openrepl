@@ -81,9 +81,17 @@ window.addEventListener("message", function (e) {
 });
 setInterval(function () { Object.keys(frames).forEach(function (k) { frames[k].count = 0; }); }, 1000);
 
+var refused = false; // 401 or 403 for this user or workspace: it stays so while the page is open, so no more asking
+var notBefore = 0;   // 503 (store switched off): ask again in five minutes
+
 function refresh() {
   if (!signedIn()) { Object.keys(frames).forEach(stop); return Promise.resolve(); }
-  return fetch(url("/store/api/plugins"), { credentials: "same-origin", cache: "no-store" }).then(function (res) { return res.ok ? res.json() : { plugins: [] }; }).then(function (j) {
+  if (refused || Date.now() < notBefore) { Object.keys(frames).forEach(stop); return Promise.resolve(); }
+  return fetch(url("/store/api/plugins"), { credentials: "same-origin", cache: "no-store" }).then(function (res) {
+    if (res.status === 401 || res.status === 403) refused = true;
+    else if (res.status === 503) notBefore = Date.now() + 5 * 60 * 1000;
+    return res.ok ? res.json() : { plugins: [] };
+  }).then(function (j) {
     var want = {};
     (j.plugins || []).forEach(function (p) { want[p.id] = true; start(p); });
     Object.keys(frames).forEach(function (id) { if (!want[id]) stop(id); });

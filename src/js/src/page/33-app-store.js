@@ -627,10 +627,11 @@ function terminalTail() {
 }
 
 var noticesDone = false;
+var noticesNext = 0; // when a "not available" (503) may be asked again: the admin can switch the store on, so slowly
 
 // what the admin decided about this user's requests and reports (board 4D): one notice each, until it has been seen
 function checkNotices() {
-  if (noticesDone || !signedIn() || !window.notify) return;
+  if (noticesDone || !signedIn() || !window.notify || Date.now() < noticesNext) return;
   noticesDone = true;
   api("notices").then(function (j) {
     (j.notices || []).forEach(function (n) {
@@ -640,7 +641,14 @@ function checkNotices() {
       ] });
       api("ack", { name: n.name }).catch(function () {});
     });
-  }, function () { noticesDone = false; });
+  }, function (e) {
+    // a refusal for this user or workspace (401, 403) stays the same while the page is open: no more asking in this visit
+    if (e && (e.status === 401 || e.status === 403)) return;
+    // the store is switched off (503): ask again in five minutes, not every three seconds
+    if (e && e.status === 503) noticesNext = Date.now() + 5 * 60 * 1000;
+    // a dropped connection or a host error that passes: ask again
+    noticesDone = false;
+  });
 }
 
 function checkHint() {
