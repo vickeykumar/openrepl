@@ -609,6 +609,14 @@ func handleChatProxy(rw http.ResponseWriter, req *http.Request) {
 		cookie.SetOpenApiRequestCount(rw, req, num_req_rem)
 	}
 
+    // A refusal of the model's host is passed on as it is; so that it can be found later, the status and the first bytes of
+    // the body are logged (a block in front of the host often answers with a page, not with JSON).
+    if resp.StatusCode >= 400 {
+        peek, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+        log.Println("Error:", providerName(model.Provider), "answered", resp.StatusCode, "for", model.ID, "content-type:", resp.Header.Get("Content-Type"), "server:", resp.Header.Get("Server"), "body:", string(clipBytes(peek, 300)))
+        resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(peek), resp.Body))
+    }
+
     // Copy the response status and headers to the response writer
     for key, values := range resp.Header {
         for _, value := range values {

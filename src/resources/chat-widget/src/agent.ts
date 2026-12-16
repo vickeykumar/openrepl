@@ -1037,14 +1037,22 @@ export class AgentRunner {
     if (!res.ok) {
       let message = "Genie could not answer (" + res.status + ").";
       let code = "";
+      let plain = true; // no message of Genie's own came with the refusal
       try {
         const e = await res.json();
         if (e && e.error) {
           code = String(e.error.code || "");
-          if (typeof e.error.message === "string") message = e.error.message;
+          if (typeof e.error.message === "string") {
+            message = e.error.message;
+            plain = false;
+          }
         }
       } catch (e) {
         // keep the generic message
+      }
+      // a refusal with no message of ours came from in front of Genie (a firewall, or the model's host): say so, and that waiting helps
+      if (plain && res.status === 403) {
+        message = "Genie could not answer (403): the request was refused before it reached Genie. Please try again in a minute.";
       }
       if (code === "agent_step_limit") message = "The task has used all its steps.";
       // a model the admin took off the list since the page loaded: the panel goes back to the Agent model (index.ts)
