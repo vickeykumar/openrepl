@@ -730,10 +730,11 @@ export class AgentRunner {
 
     const parsed = parseStep(res.content);
     if (!parsed.ok) {
-      t.messages.push({ role: "assistant", content: res.content });
+      // a cut-off answer is not whole, and it is long: it is not sent back, only that it was cut (the retry says what to do)
+      t.messages.push({ role: "assistant", content: res.cut ? "(my answer was cut off, and nothing of it was used)" : res.content });
       t.badAnswers++;
       this.tell({ event: "step_failed", step: n, reason: res.cut ? "the answer was too long" : "the answer could not be read", failed: t.failedSteps }, t);
-      if (t.badAnswers >= 2) {
+      if (t.badAnswers >= (res.cut ? 3 : 2)) {
         t.endReason = res.cut ? "toolong" : "unreadable";
         reading.set("failed", res.cut ? "Genie's answer was too long" : "Genie's answer could not be read");
         await this.host.note(
@@ -1283,9 +1284,15 @@ export class AgentRunner {
       case "editor_write":
       case "editor_insert": {
         if (!review) return { type: a.type, status: "failed", detail: "the editor is not available" };
+        // a part of a long file (editor_write with append): the text of the editor so far and the part, as one write; the review shows only the part as new
+        let text = a.text;
+        if (a.type === "editor_write" && a.append === true) {
+          const base = this.host.editorText ? this.host.editorText() : "";
+          text = base === "" || base.endsWith("\n") ? base + a.text : base + "\n" + a.text;
+        }
         // allowed without a review (Allow everything, or "apply later changes without asking"): it goes in at once, with an Undo
         if (this.perms.autoApply() && typeof review.applyDirect === "function") {
-          const d = review.applyDirect(a.type === "editor_write" ? { text: a.text } : { insert: a.text });
+          const d = review.applyDirect(a.type === "editor_write" ? { text } : { insert: a.text });
           if (d.error) return { type: a.type, status: "failed", detail: d.error };
           if (d.total === 0) return { type: a.type, status: "done", detail: "the editor already had this text" };
           const label = "Applied " + d.total + (d.total === 1 ? " change" : " changes") + " to " + (this.openFile() || "the editor");
@@ -1302,7 +1309,9 @@ export class AgentRunner {
         }
         const r =
           a.type === "editor_write"
-            ? await this.needsYou<any>(review.proposeAsync(a.text, { title: a.region ? "Genie wants to change this part of the file:" : "Genie wants to replace the file:", agent: true }))
+            ? await this.needsYou<any>(
+                review.proposeAsync(text, { title: a.region ? "Genie wants to change this part of the file:" : a.append ? "Genie wants to add the next part to the file:" : "Genie wants to replace the file:", agent: true })
+              )
             : await this.needsYou<any>(review.proposeInsertAsync(a.text, { title: "Genie wants to insert", agent: true }));
         if (r.error) return { type: a.type, status: "failed", detail: r.error };
         if (r.total === 0) return { type: a.type, status: "done", detail: "the editor already had this text" };

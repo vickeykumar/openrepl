@@ -102,11 +102,12 @@ type entitlements struct {
 	BudgetPerTask   float64 `json:"budgetPerTask"`   // 0: no budget
 	MaxSteps        int     `json:"maxSteps"`        // the steps of one stretch of a task
 	TasksPerHour    int     `json:"tasksPerHour"`
+	AnswerRoom      int     `json:"answerRoom"` // the room an agent answer has besides the thinking (agentBodyRoom)
 	Enforce         bool    `json:"enforce"` // the credit numbers count (credits are on, and not an admin)
 }
 
 func (g GenieSettings) entitlementsFor(uid string, isAdmin bool) entitlements {
-	e := entitlements{Plan: defaultPlanName, MaxSteps: g.agentMaxSteps(), TasksPerHour: g.agentTasksPerHour()}
+	e := entitlements{Plan: defaultPlanName, MaxSteps: g.agentMaxSteps(), TasksPerHour: g.agentTasksPerHour(), AnswerRoom: g.agentAnswerRoom()}
 	if g.PlanName != "" {
 		e.Plan = g.PlanName
 	}
@@ -141,6 +142,8 @@ type planRecord struct {
 	Name    string  `json:"name"`
 	Credits float64 `json:"credits"` // a month; 0: no monthly cap
 	Budget  float64 `json:"budget"`  // one task; 0: none
+	// AnswerRoom is the room an agent answer has besides the thinking; 0: the default plan's
+	AnswerRoom int `json:"answerRoom,omitempty"`
 }
 
 func (r *meterRecord) roll(month string) {
@@ -295,6 +298,9 @@ func entitlementsOf(g GenieSettings, uid string, isAdmin bool) entitlements {
 			e.Plan = p.Name
 		}
 		e.CreditsPerMonth, e.BudgetPerTask = p.Credits, p.Budget
+		if p.AnswerRoom > 0 {
+			e.AnswerRoom = p.AnswerRoom
+		}
 	}
 	return e
 }
@@ -521,6 +527,9 @@ func handleAgentOutcome(rw http.ResponseWriter, req *http.Request) {
 	if !known || !agents.outcome(in.Task, uid) {
 		rw.WriteHeader(http.StatusNoContent) // not a task of this user, or already told: nothing to count
 		return
+	}
+	if in.Outcome == "toolong" {
+		agents.refund(in.Task, uid) // answers cut off: the task gave nothing, so it does not use up one of the hour's tasks
 	}
 	genieTaskEnd(uid, map[string]interface{}{"sid": in.SID, "model": in.Model, "outcome": in.Outcome, "steps": in.Steps, "secs": in.Secs, "failed": in.Failed, "prompt": in.Prompt, "groups": in.Groups})
 	statsAdd(func(s *agentStats) {

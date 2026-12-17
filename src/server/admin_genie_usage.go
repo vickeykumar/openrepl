@@ -208,17 +208,20 @@ func (server *Server) handleAdminGeniePlan(w http.ResponseWriter, r *http.Reques
 		Name    string  `json:"name"`
 		Credits float64 `json:"credits"`
 		Budget  float64 `json:"budget"`
+		// AnswerRoom is the room an agent answer has besides the thinking, for this person (0: the default plan's)
+		AnswerRoom int `json:"answerRoom"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&in) != nil || in.UID == "" || len(in.UID) > 128 || len(in.Name) > 40 ||
-		in.Credits < 0 || in.Budget < 0 || in.Credits > maxCredits || in.Budget > maxCredits {
+		in.Credits < 0 || in.Budget < 0 || in.Credits > maxCredits || in.Budget > maxCredits ||
+		(in.AnswerRoom != 0 && (in.AnswerRoom < minAgentAnswerRoom || in.AnswerRoom > maxAgentAnswerRoom)) {
 		adminError(w, http.StatusBadRequest, "A user, and credits and a budget between 0 and the most allowed")
 		return
 	}
 	key := tokensUserPrefix + in.UID
-	if in.Name == "" && in.Credits == 0 && in.Budget == 0 {
+	if in.Name == "" && in.Credits == 0 && in.Budget == 0 && in.AnswerRoom == 0 {
 		meter.setPlan(key, nil)
 	} else {
-		meter.setPlan(key, &planRecord{Name: in.Name, Credits: in.Credits, Budget: in.Budget})
+		meter.setPlan(key, &planRecord{Name: in.Name, Credits: in.Credits, Budget: in.Budget, AnswerRoom: in.AnswerRoom})
 	}
 	adminJSON(w, http.StatusOK, meter.month(key))
 }

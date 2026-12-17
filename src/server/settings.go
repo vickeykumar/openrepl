@@ -263,6 +263,9 @@ type GenieSettings struct {
 	AgentDisabled     bool `json:"agentDisabled"`
 	AgentOnPractice   bool `json:"agentOnPractice"`
 	AgentTasksPerHour int  `json:"agentTasksPerHour"`
+	// AgentAnswerRoom is the room an answer of an agent step has besides the thinking of a model that thinks (0: the built-in 4000,
+	// between 1000 and 12000). Too little cuts a long file off in the middle. A person's own plan may have more (planRecord).
+	AgentAnswerRoom int `json:"agentAnswerRoom"`
 	// AgentAutoOff keeps the card for every kind of action: no "Allow everything for this session", and the editor's changes are
 	// always reviewed. AgentRiskyOff takes away only the level that lets the user allow riskier things (risky terminal lines,
 	// deleting, renaming and moving, closing tabs) for a while. Allowing one kind for the session stays.
@@ -841,6 +844,7 @@ const (
 	minORTimeout, maxORTimeout         = 10, 90
 	minAgentTasks, maxAgentTasks       = 1, maxAgentTasksPerHour
 	minAgentSteps, maxAgentStepsSet    = 1, maxAgentSteps
+	minAnswerRoom, maxAnswerRoom       = minAgentAnswerRoom, maxAgentAnswerRoom
 )
 
 // normalizeNumbers checks the numbers and the hosts of the Genie settings.
@@ -860,6 +864,7 @@ func (g *GenieSettings) normalizeNumbers() error {
 		{"The OpenRouter time limit", g.OpenRouterTimeoutSec, minORTimeout, maxORTimeout},
 		{"The agent tasks per hour", g.AgentTasksPerHour, minAgentTasks, maxAgentTasks},
 		{"The agent steps per task", g.AgentMaxSteps, minAgentSteps, maxAgentStepsSet},
+		{"The room of an agent answer", g.AgentAnswerRoom, minAnswerRoom, maxAnswerRoom},
 		{"The tokens before a chat is summarized", g.SummaryTokens, minSummaryTokens, maxSummaryTokens},
 	} {
 		if n.v != 0 && (n.v < n.min || n.v > n.max) {
@@ -1479,8 +1484,8 @@ func settingsChanges(a, b SiteSettings) []string {
 	if a.Genie.AgentOnPractice != b.Genie.AgentOnPractice {
 		out = append(out, "agent mode on the practice page "+onoff(b.Genie.AgentOnPractice))
 	}
-	if a.Genie.AgentTasksPerHour != b.Genie.AgentTasksPerHour || a.Genie.AgentMaxSteps != b.Genie.AgentMaxSteps {
-		out = append(out, fmt.Sprintf("agent limits: %d tasks an hour, %d steps a task", b.Genie.agentTasksPerHour(), b.Genie.agentMaxSteps()))
+	if a.Genie.AgentTasksPerHour != b.Genie.AgentTasksPerHour || a.Genie.AgentMaxSteps != b.Genie.AgentMaxSteps || a.Genie.AgentAnswerRoom != b.Genie.AgentAnswerRoom {
+		out = append(out, fmt.Sprintf("agent limits: %d tasks an hour, %d steps a task, %d tokens of room for an answer", b.Genie.agentTasksPerHour(), b.Genie.agentMaxSteps(), b.Genie.agentAnswerRoom()))
 	}
 	if a.Genie.GuestPerMinute != b.Genie.GuestPerMinute || a.Genie.UserPerMinute != b.Genie.UserPerMinute {
 		rate := func(v float64) string {
@@ -1526,6 +1531,7 @@ type genieDefaults struct {
 	OpenRouterTimeoutSec int               `json:"openRouterTimeoutSec"`
 	AgentTasksPerHour    int               `json:"agentTasksPerHour"`
 	AgentMaxSteps        int               `json:"agentMaxSteps"`
+	AgentAnswerRoom      int               `json:"agentAnswerRoom"`
 	OpenRouterHosts      []hostChoice      `json:"openRouterHosts"` // every host that may be chosen, in the built-in order
 	Limits               map[string][2]int `json:"limits"`          // the allowed range of each number
 }
@@ -1554,7 +1560,7 @@ func currentGenieDefaults() genieDefaults {
 		ContextTerminalLines: defaultContextTerminalLines, HistoryMessages: defaultHistoryMessages,
 		ContextAttachItems: defaultAttachItems, ContextAttachChars: defaultAttachChars, ContextAttachTotal: defaultAttachTotal,
 		AnswerCaps: caps, OpenRouterTimeoutSec: defaultOpenRouterTimeoutSec, OpenRouterHosts: hosts,
-		AgentTasksPerHour: defaultAgentTasksPerHour, AgentMaxSteps: defaultAgentMaxSteps,
+		AgentTasksPerHour: defaultAgentTasksPerHour, AgentMaxSteps: defaultAgentMaxSteps, AgentAnswerRoom: defaultAgentAnswerRoom,
 		Limits: map[string][2]int{
 			"contextEditorChars": {minEditorChars, maxEditorChars}, "contextTerminalChars": {minTerminalChars, maxTerminalChars},
 			"contextTerminalLines": {minTerminalLines, maxTerminalLines}, "historyMessages": {minHistory, maxHistory},
@@ -1562,6 +1568,7 @@ func currentGenieDefaults() genieDefaults {
 			"contextAttachTotal": {minAttachTotal, maxAttachTotal},
 			"answerCap":          {minAnswerCap, maxAnswerCap}, "openRouterTimeoutSec": {minORTimeout, maxORTimeout},
 			"agentTasksPerHour": {minAgentTasks, maxAgentTasks}, "agentMaxSteps": {minAgentSteps, maxAgentStepsSet},
+			"agentAnswerRoom": {minAnswerRoom, maxAnswerRoom},
 		},
 	}
 }

@@ -164,7 +164,7 @@ export interface Action {
   more?: boolean; // preview_read: the next part of the page
   viewport?: boolean; // preview_read: only what is on screen
   enter?: boolean; // preview_type: press Enter after the text
-  append?: boolean; // preview_type: add to what the field holds
+  append?: boolean; // preview_type: add to what the field holds; editor_write: the text goes at the END of the editor (a long file sent in parts)
   gone?: boolean; // preview_wait: until the text or the part is gone
   area?: string; // preview_storage: "local", "session" or "cookie"
   op?: string; // preview_storage: "get", "set", "remove" or "clear"
@@ -791,6 +791,8 @@ export function parseStep(content: string): { ok: true; step: Step } | { ok: fal
           dropped.push(`${type} left out: it needs "text"`);
         } else if (a.text.length > MAX_TEXT) {
           dropped.push(`${type} left out: the text is longer than ${MAX_TEXT} characters`);
+        } else if (type === "editor_write" && a.append === true) {
+          actions.push({ type, text: a.text, append: true });
         } else {
           actions.push({ type, text: a.text });
         }
@@ -1163,7 +1165,7 @@ export function parseStep(content: string): { ok: true; step: Step } | { ok: fal
 export function describe(a: Action): string {
   switch (a.type) {
     case "editor_write":
-      return "Writing in the editor";
+      return a.append ? "Adding the next part to the editor" : "Writing in the editor";
     case "editor_insert":
       return "Inserting code in the editor";
     case "editor_replace":
@@ -1279,7 +1281,8 @@ export function describe(a: Action): string {
 
 // What to tell the model when its answer was cut off at the length limit: the
 // JSON is not whole, so nothing of it can be used.
-export const CUT_OFF = "the answer was cut off because it was too long: send a shorter file, or change less in one step";
+export const CUT_OFF =
+  "the answer was cut off because it was too long, so nothing of it was used: send ONE file in this step, about 150 lines at a time (a guide: the file itself can be longer). A longer file goes in parts: the first part with editor_write now, and each next part in a later step with editor_write and \"append\":true, which adds it at the end";
 
 // results is the next message to the model: what happened to each action, and
 // what the dropped ones were.
