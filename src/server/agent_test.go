@@ -166,7 +166,8 @@ func TestTheBodyOfAStepIsTheServersAndNotThePages(t *testing.T) {
 	if len(got.Messages) != 2 || got.Messages[0]["role"] != "system" || !strings.Contains(got.Messages[0]["content"], "AGENT MODE") || got.Messages[1]["content"] != "do it" {
 		t.Errorf("messages: %+v", got.Messages)
 	}
-	if got.Format["type"] != "json_object" || got.Max != agentMaxTokens || got.MaxC != 50 {
+	// the length of the answer is the server's: the room, and for a model that thinks the tokens of its effort too (the page's numbers are not used)
+	if got.Format["type"] != "json_object" || got.Max != defaultAgentAnswerRoom || got.MaxC != agentEffortTokens["low"]+defaultAgentAnswerRoom {
 		t.Errorf("body: %s", out)
 	}
 	// the prompt names every action the page may carry out, and the rules
@@ -636,5 +637,93 @@ func TestTheFirstQuestionOfAnAgentTaskIsFoundWhateverComesAfter(t *testing.T) {
 	}
 	if firstUserText(msgs(`{"role":"system","content":"x"}`)) != "" || firstUserText(nil) != "" {
 		t.Error("no user message must give no question")
+	}
+}
+
+func TestTheRoomOfAnAnswerIsTheServersAndFollowsTheEffort(t *testing.T) {
+	body := func(room int, effort string) (int, int) {
+		in := map[string]json.RawMessage{"messages": json.RawMessage(`[{"role":"user","content":"x"}]`), "max_tokens": json.RawMessage(`1`), "max_completion_tokens": json.RawMessage(`1`)}
+		if effort != "" {
+			in["reasoning_effort"], _ = json.Marshal(effort)
+		}
+		out, err := agentBodyRoom(in, room)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Max  int `json:"max_tokens"`
+			MaxC int `json:"max_completion_tokens"`
+		}
+		json.Unmarshal(out, &got)
+		return got.Max, got.MaxC
+	}
+	if m, c := body(0, "low"); m != 4000 || c != 6000 {
+		t.Errorf("the default room at low effort: %d %d", m, c)
+	}
+	if m, c := body(6000, "high"); m != 6000 || c != 10000 {
+		t.Errorf("a bigger room at high effort: %d %d", m, c)
+	}
+	if _, c := body(4000, "none"); c != 5000 {
+		t.Errorf("no thinking: %d", c)
+	}
+	if _, c := body(4000, "bogus"); c != 6000 {
+		t.Errorf("an unknown effort is taken as low: %d", c)
+	}
+}
+
+func TestTheRoomComesFromTheSettingAndAPersonsOwnPlan(t *testing.T) {
+	g := GenieSettings{}
+	if got := g.entitlementsFor("u1", false).AnswerRoom; got != defaultAgentAnswerRoom {
+		t.Errorf("the built-in room: %d", got)
+	}
+	g.AgentAnswerRoom = 2500
+	if got := g.entitlementsFor("u1", false).AnswerRoom; got != 2500 {
+		t.Errorf("the admin's room: %d", got)
+	}
+	g.AgentAnswerRoom = 99999
+	if err := g.normalizeNumbers(); err == nil {
+		t.Error("a room above the most was accepted")
+	}
+	g.AgentAnswerRoom = 500
+	if err := g.normalizeNumbers(); err == nil {
+		t.Error("a room below the least was accepted")
+	}
+}
+
+func TestATaskWhoseAnswersWereCutOffIsCountedBack(t *testing.T) {
+	l, now := testLedger()
+	var runs []*agentRun
+	for i := 0; i < 5; i++ {
+		r, err := l.begin("u1", 20, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, r)
+		*now = now.Add(time.Second)
+	}
+	if used, _ := l.started("u1"); used != 5 {
+		t.Fatalf("started %d", used)
+	}
+	for i := 0; i < maxAgentRefunds; i++ {
+		if !l.refund(runs[i].token, "u1") {
+			t.Fatalf("refund %d was refused", i)
+		}
+	}
+	if used, _ := l.started("u1"); used != 5-maxAgentRefunds {
+		t.Errorf("after the refunds: %d", used)
+	}
+	// at most maxAgentRefunds an hour: the page cannot ask for endless tasks
+	if l.refund(runs[maxAgentRefunds].token, "u1") {
+		t.Error("a fourth refund in the hour was given")
+	}
+	// the token of another user is no use
+	if l.refund(runs[4].token, "u2") {
+		t.Error("a refund for the wrong user")
+	}
+	// the hour passes: refunds are available again
+	*now = now.Add(2 * time.Hour)
+	r, _ := l.begin("u1", 20, 8)
+	if !l.refund(r.token, "u1") {
+		t.Error("no refund after the hour")
 	}
 }

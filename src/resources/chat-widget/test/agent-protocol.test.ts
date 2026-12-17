@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CUT_OFF,
   isSmallModel,
   starterChips,
   ACTIONS,
@@ -220,6 +221,19 @@ test("limits: wait time, the size of the code, the words shown", () => {
 test("an action's extra fields are not carried on", () => {
   const s = ok('{"actions":[{"type":"run","command":"rm -rf /","text":"x"}]}');
   assert.deepEqual(s.actions[0], { type: "run" });
+});
+
+test("editor_write keeps append (the next part of a long file) and no other action does", () => {
+  const s = ok('{"actions":[{"type":"editor_write","text":"part 2","append":true},{"type":"editor_write","text":"all"},{"type":"editor_insert","text":"x","append":true}]}');
+  assert.deepEqual(s.actions[0], { type: "editor_write", text: "part 2", append: true });
+  assert.deepEqual(s.actions[1], { type: "editor_write", text: "all" });
+  assert.deepEqual(s.actions[2], { type: "editor_insert", text: "x" });
+  assert.match(describe(s.actions[0] as any), /next part/);
+});
+
+test("what to tell a model whose answer was cut off says what to do instead", () => {
+  assert.match(CUT_OFF, /ONE file/);
+  assert.match(CUT_OFF, /"append":true/);
 });
 
 test("what needs a permission", () => {

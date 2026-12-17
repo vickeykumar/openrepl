@@ -376,7 +376,7 @@
           agentAutoOff: !form.agentAuto.checked, agentRiskyOff: !form.agentRisky.checked, agentShellOff: !form.agentShell.checked,
           extensionsOff: !form.extOn.checked, pluginsFromLinks: form.plgLinks.checked, sitePlugins: sitePluginsNow(),
           connectionsOff: !form.connOn.checked, connectionsNoApproval: form.connNoApproval.checked, connectionHosts: hostsFromText(form.connHosts.value),
-          agentTasksPerHour: int(form.agentTasks.value), agentMaxSteps: int(form.agentSteps.value),
+          agentTasksPerHour: int(form.agentTasks.value), agentMaxSteps: int(form.agentSteps.value), agentAnswerRoom: int(form.agentRoom.value),
           escalationModels: form.escalation.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean),
           autoOn: form.autoOn.checked, autoSmall: form.autoSmall.value, autoStrong: form.autoStrong.value, autoDefault: form.autoDefault.value }
       };
@@ -508,7 +508,7 @@
           agentAutoOff: !!s.genie.agentAutoOff, agentRiskyOff: !!s.genie.agentRiskyOff, agentShellOff: !!s.genie.agentShellOff,
           extensionsOff: !!s.genie.extensionsOff, pluginsFromLinks: !!s.genie.pluginsFromLinks, sitePlugins: (s.genie.sitePlugins || []).slice().sort(),
           connectionsOff: !!s.genie.connectionsOff, connectionsNoApproval: !!s.genie.connectionsNoApproval, connectionHosts: (s.genie.connectionHosts || []).slice(),
-          agentTasksPerHour: s.genie.agentTasksPerHour || 0, agentMaxSteps: s.genie.agentMaxSteps || 0,
+          agentTasksPerHour: s.genie.agentTasksPerHour || 0, agentMaxSteps: s.genie.agentMaxSteps || 0, agentAnswerRoom: s.genie.agentAnswerRoom || 0,
           escalationModels: (s.genie.escalationModels || []).slice(),
           autoOn: !!s.genie.autoOn, autoSmall: s.genie.autoSmall || '', autoStrong: s.genie.autoStrong || '', autoDefault: s.genie.autoDefault || 'new' } };
     }
@@ -1288,6 +1288,7 @@
       form.attachTotal = numberField('f-attach-total', 'contextAttachTotal', 'Characters of all the added items', defaults.contextAttachTotal || 24000, limits.contextAttachTotal || [2000, 100000]);
       form.agentTasks = numberField('f-agent-tasks', 'agentTasksPerHour', 'Agent tasks per hour for each signed-in user', defaults.agentTasksPerHour || 20, limits.agentTasksPerHour || [1, 200]);
       form.agentSteps = numberField('f-agent-steps', 'agentMaxSteps', 'Steps in an agent task', defaults.agentMaxSteps || 8, limits.agentMaxSteps || [1, 8]);
+      form.agentRoom = numberField('f-agent-room', 'agentAnswerRoom', 'Room of an agent answer (tokens)', defaults.agentAnswerRoom || 4000, limits.agentAnswerRoom || [1000, 12000]);
       form.orTimeout = numberField('f-or-timeout', 'openRouterTimeoutSec', 'OpenRouter time limit in seconds', defaults.openRouterTimeoutSec, limits.openRouterTimeoutSec || [10, 90]);
       var capRows = models.map(function (m) {
         var range = limits.answerCap || [500, 16000];
@@ -1331,7 +1332,7 @@
         maintMsg.disabled = !maint.input.checked;
         guest.disabled = user.disabled = !genie.input.checked;
         // the agent's options only matter while it is on
-        agentAuto.input.disabled = agentRisky.input.disabled = agentShell.input.disabled = agentPractice.input.disabled = form.agentTasks.disabled = form.agentSteps.disabled = !agentOn.input.checked;
+        agentAuto.input.disabled = agentRisky.input.disabled = agentShell.input.disabled = agentPractice.input.disabled = form.agentTasks.disabled = form.agentSteps.disabled = form.agentRoom.disabled = !agentOn.input.checked;
         // the second host only matters when a first one is chosen, and is another one
         form.host2.disabled = !form.host1.value;
         Array.prototype.forEach.call(form.host2.options, function (o) { o.disabled = !!o.value && o.value === form.host1.value; });
@@ -1711,6 +1712,7 @@
           row('Models that take it', 'One box for each model. Needs the switch above.', toolBoxes),
           row('Tasks per hour', 'How many tasks a signed-in user may start in an hour (admins have no limit). Counted on this server and reset when it restarts.', form.agentTasks),
           row('Steps per task', 'How many times Genie may answer in one task, at most 8.', form.agentSteps),
+          row('Room of an agent answer', 'How many tokens one agent step may write, besides the thinking of a model that thinks. Too little cuts a long file off in the middle (the task then loses that step); more costs more tokens. A model\'s own answer cap in Models still applies. A person\'s own plan may have more.', form.agentRoom),
           row('Auto model choice', 'On: the model list has an Auto entry. The page picks by rules, with no model asked: the small model answers a plain question in Chat, the strong one answers a message that asks for a change, one with files attached, one with code in it, and every Agent task. The chat says which one answered and offers a stronger one. Both models must be on in Models.', autoOn.node),
           row('Auto: small model', 'Answers plain questions. A model that is off in Models cannot be chosen.', form.autoSmall),
           row('Auto: strong model', 'Answers edits, tasks and anything with files attached.', form.autoStrong),

@@ -53,9 +53,14 @@ const (
 	agentTaskTTL = 15 * time.Minute
 	agentWindow  = time.Hour
 
-	// the longest answer of one step (a whole file may be in it)
-	agentMaxTokens           = 3000 // a model without thinking
-	agentMaxCompletionTokens = 6000 // one that thinks counts its thinking in it
+	// The room an answer of one step has, besides the thinking of a model that thinks (agentBodyRoom). A whole file may be in it:
+	// too little and a long file is cut off in the middle, which costs the whole answer and gives nothing. An admin sets it
+	// (AgentAnswerRoom); a person's own plan may have more (planRecord.AnswerRoom). The model's own cap (chatmodels.go) still applies.
+	defaultAgentAnswerRoom = 4000
+	minAgentAnswerRoom     = 1000
+	maxAgentAnswerRoom     = 12000
+	// tasks a person may have counted back in an hour because an answer was cut off (agentLedger.refund)
+	maxAgentRefunds = 3
 
 	agentTaskHeader = "X-OpenREPL-Agent-Task"
 	agentStepHeader = "X-OpenREPL-Agent-Step"
@@ -68,6 +73,11 @@ var agentActions = []string{"editor_write", "editor_insert", "editor_replace", "
 
 func (g GenieSettings) agentTasksPerHour() int {
 	return orDefault(g.AgentTasksPerHour, defaultAgentTasksPerHour)
+}
+
+// agentAnswerRoom is the room an answer of an agent step has besides the thinking (the default plan's).
+func (g GenieSettings) agentAnswerRoom() int {
+	return orDefault(g.AgentAnswerRoom, defaultAgentAnswerRoom)
 }
 
 func (g GenieSettings) agentMaxSteps() int {
@@ -128,6 +138,7 @@ func errAgentTasks(limit int) *agentError {
 
 type agentTask struct {
 	uid      string
+	began    time.Time // when the task was first started: the entry in starts that goes with it
 	steps    int // steps taken, the one in progress included
 	attempts int // requests made, failed ones included
 	started  time.Time
@@ -144,6 +155,7 @@ type agentLedger struct {
 	now    func() time.Time
 	tasks  map[string]*agentTask
 	starts map[string][]time.Time // when each user started a task, within the last hour
+	refunded map[string][]time.Time // when a task of each user was counted back, within the last hour
 }
 
 func newAgentLedger() *agentLedger {
@@ -152,6 +164,7 @@ func newAgentLedger() *agentLedger {
 		now:    time.Now,
 		tasks:  map[string]*agentTask{},
 		starts: map[string][]time.Time{},
+		refunded: map[string][]time.Time{},
 	}
 }
 
@@ -180,6 +193,19 @@ func (l *agentLedger) prune(now time.Time) {
 	for id, t := range l.tasks {
 		if now.Sub(t.started) > agentTaskTTL {
 			delete(l.tasks, id)
+		}
+	}
+	for uid, list := range l.refunded {
+		keep := list[:0]
+		for _, at := range list {
+			if now.Sub(at) < agentWindow {
+				keep = append(keep, at)
+			}
+		}
+		if len(keep) == 0 {
+			delete(l.refunded, uid)
+		} else {
+			l.refunded[uid] = keep
 		}
 	}
 	for uid, list := range l.starts {
@@ -237,7 +263,7 @@ func (l *agentLedger) begin(uid string, perHour, maxSteps int) (*agentRun, *agen
 		return nil, &agentError{http.StatusInternalServerError, "agent_error", "agent_internal", "Could not start the task."}
 	}
 	id := hex.EncodeToString(raw)
-	l.tasks[id] = &agentTask{uid: uid, steps: 1, attempts: 1, started: now}
+	l.tasks[id] = &agentTask{uid: uid, steps: 1, attempts: 1, started: now, began: now}
 	l.starts[uid] = append(l.starts[uid], now)
 	return &agentRun{id: id, token: l.token(uid, id), step: 1, total: 1, max: maxSteps, first: true, uid: uid}, nil
 }
@@ -312,6 +338,33 @@ func (l *agentLedger) outcome(token, uid string) bool {
 	}
 	t.told = true
 	return true
+}
+
+// refund counts a task back from the hour's tasks of its user: its answers were cut off, so it gave nothing for the place it took.
+// The credits it used stay (they are real use). At most maxAgentRefunds tasks an hour are counted back, so the page cannot
+// ask for endless tasks by saying every one was cut off. It says whether the task was counted back.
+func (l *agentLedger) refund(token, uid string) bool {
+	id, ok := l.idOf(token, uid)
+	if !ok {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.prune(now)
+	t := l.tasks[id]
+	if t == nil || t.uid != uid || len(l.refunded[uid]) >= maxAgentRefunds {
+		return false
+	}
+	list := l.starts[uid]
+	for i, at := range list {
+		if at.Equal(t.began) {
+			l.starts[uid] = append(append([]time.Time{}, list[:i]...), list[i+1:]...)
+			l.refunded[uid] = append(l.refunded[uid], now)
+			return true
+		}
+	}
+	return false
 }
 
 // credits are the credits a task has used and the steps it has taken, for a user's own task.
@@ -411,6 +464,7 @@ func agentStart(req *http.Request, body []byte, isAdmin bool) (*agentRun, []byte
 	}
 	var run *agentRun
 	var aerr *agentError
+	ent := entitlementsOf(g, uid, isAdmin)
 	if token == "" {
 		perHour := g.agentTasksPerHour()
 		if isAdmin {
@@ -422,13 +476,12 @@ func agentStart(req *http.Request, body []byte, isAdmin bool) (*agentRun, []byte
 		if raw, ok := in["agent_carry"]; ok {
 			json.Unmarshal(raw, &carry)
 		}
-		ent := entitlementsOf(g, uid, isAdmin)
 		run, aerr = agents.nextWith(token, uid, g.agentMaxSteps(), ent.BudgetPerTask, carry)
 	}
 	if aerr != nil {
 		return nil, nil, aerr
 	}
-	out, err := agentBody(in)
+	out, err := agentBodyRoom(in, ent.AnswerRoom)
 	if err != nil {
 		agents.undo(run)
 		return nil, nil, &agentError{http.StatusBadRequest, "invalid_request_error", "invalid_request", "The request could not be read."}
@@ -440,6 +493,20 @@ func agentStart(req *http.Request, body []byte, isAdmin bool) (*agentRun, []byte
 // in front, an answer in JSON that is whole (not streamed), and a cap on its
 // length. The page cannot lift any of these.
 func agentBody(in map[string]json.RawMessage) ([]byte, error) {
+	return agentBodyRoom(in, defaultAgentAnswerRoom)
+}
+
+// agentEffortTokens is what a model that thinks may use for its thinking at each effort, as the page lists them
+// (resources/js/model-choice.js, EFFORTS). The page's own numbers are not trusted: the room of an answer is the server's.
+var agentEffortTokens = map[string]int{"none": 1000, "low": 2000, "medium": 3000, "high": 4000}
+
+// agentBodyRoom is agentBody with the room an answer has besides the thinking (0: the default). The server sets the length of the
+// answer: a model that thinks gets the tokens of its effort and the room, one that does not gets the room. The model's own cap
+// (sanitizeChatBody) still lowers it.
+func agentBodyRoom(in map[string]json.RawMessage, room int) ([]byte, error) {
+	if room <= 0 {
+		room = defaultAgentAnswerRoom
+	}
 	var messages []json.RawMessage
 	if json.Unmarshal(in["messages"], &messages) != nil || len(messages) == 0 {
 		return nil, fmt.Errorf("no messages")
@@ -465,8 +532,16 @@ func agentBody(in map[string]json.RawMessage) ([]byte, error) {
 	in["messages"], _ = json.Marshal(append(front, messages...))
 	in["response_format"] = json.RawMessage(`{"type":"json_object"}`)
 	// "stream" stays when the page asked: sanitizeChatBody lets it through only where an admin allows streamed answers
-	in["max_tokens"] = capNumber(in["max_tokens"], agentMaxTokens)
-	in["max_completion_tokens"] = capNumber(in["max_completion_tokens"], agentMaxCompletionTokens)
+	var effort string
+	if raw, ok := in["reasoning_effort"]; ok {
+		json.Unmarshal(raw, &effort)
+	}
+	think, known := agentEffortTokens[effort]
+	if !known {
+		think = agentEffortTokens["low"]
+	}
+	in["max_tokens"], _ = json.Marshal(room)
+	in["max_completion_tokens"], _ = json.Marshal(think + room)
 	return json.Marshal(in)
 }
 
@@ -576,6 +651,7 @@ var agentPromptParts = []promptPart{
 	{"", `THE FIRST MESSAGE OF A TASK carries, after the task itself: "Earlier in this chat" (a summary and the last turns: use them to know what "try again" or "continue" refers to), sometimes a Note that the editor is not what the chat was about (then switch the language with set_language and open the file with files_open before you work), and "Workspace now" (the language, the open file, the files and the last terminal error, read just now: they are true, trust them over your memory). Never invent a file, a language or an error that these do not show. WHEN UNSURE what the user means, ask ONE short question in "say" and set "done": true; do not start a new project in whatever language is open.`},
 	{"editor", `EDITING WITH editor_replace: "old" must be COPIED from the latest editor text in the context, never retyped or shortened, and never with "...". Use one to three whole lines that appear only once. After every accepted change the editor text is different: copy from the new text, not from your memory of the old one. If two editor_replace actions in a row fail, send editor_write with the whole new file instead.`},
 	{"preview", `WEB PAGES: after you change an .html, .css or .js that a page uses, save it, then preview_reload (or preview_open) and read preview_console and preview_read before you set "done": true.`},
+	{"editor", `KEEP EACH STEP SHORT (a file itself may be as long as it needs): write at most ONE file in a step, and about 150 lines of it at a time, as a guide, not a limit on the file. A program of several files (a server and its page, a script and its styles) is one file in each step, with "done":false until the last, and files_save after each. A file longer than a step holds goes in parts with editor_write and "append":true, as many parts as it needs. A step that is too long is cut off and lost, and costs a task that gives nothing.`},
 	{"editor", `SAVE AFTER EVERY EDIT (do not forget this): the editor is not the disk. After EVERY editor_write, editor_insert or editor_replace that the user accepted, your next step MUST contain {"type":"files_save"} before you run the code or finish, and when you edit again, save again. A task whose last edit was not saved is not finished: never set "done": true after an edit without a files_save after it. (If files_save says no file is open, say that in "say" and go on.)`},
 	{"", ``},
 	{"", `Answer every step with ONE JSON object and nothing else:`},
@@ -584,7 +660,8 @@ var agentPromptParts = []promptPart{
 	{"", `"plan" and "plan_done" are optional and the user sees them as a list that is ticked off. In your FIRST step send "plan": 2 to 6 short lines (each under 80 characters) for the whole task, unless the task is one action or a question. In later steps send "plan_done": the numbers (1 is the first line) of all the plan lines that are finished so far. Send "plan" again only if the plan changes.`},
 	{"", ``},
 	{"", `Each action is an object with a "type". The types you may use:`},
-	{"editor", `- {"type":"editor_write","text":"<the COMPLETE new content of the editor>"}  Replaces the editor. The user reviews the changes and may reject some. Always send the whole file, not a fragment.`},
+	{"editor", `- {"type":"editor_write","text":"<the COMPLETE new content of the editor>"}  Replaces the editor. The user reviews the changes and may reject some. Send the whole file, not a fragment, unless it is long (see append just below).`},
+	{"editor", `- {"type":"editor_write","text":"<the NEXT part of a long file>","append":true}  Adds the text at the END of what the editor holds; the earlier part stays. A file of more than about 150 lines (about 6000 characters) goes in parts, however long it is: the first part with editor_write, each next part with append:true in a later step ("done":false), then files_save once the last part is in. Every part ends at a whole line and the parts together are the file. Never put more than that in one step: an answer that is too long is cut off in the middle and all of it is lost.`},
 	{"editor", `- {"type":"editor_insert","text":"<code>"}  Inserts code at the cursor.`},
 	{"editor", `- {"type":"editor_replace","old":"<the exact text to replace>","new":"<the text that goes in>"}  Changes ONE part of the code in the editor and leaves the rest as it is: use it for any change to part of a file, and editor_write only for a new file or when most of the file changes. "old" has to match the editor exactly (spaces, indentation and line breaks included) and has to be in it once: copy it from the editor context and include a line or two around it if it could be in more than one place. An "old" that is not found, or is found more than once, is refused and you are told, so look at the editor and try again. You can instead name lines: {"type":"editor_replace","start_line":41,"end_line":43,"new":"<text>"} replaces lines 41 to 43 (1 is the first line; "new" may be empty to delete them). The user reviews the change as with editor_write.`},
 	{"editor", `- {"type":"set_language","language":"<name as in the language picker, for example Python>"}  Only when the task needs another language than the one in use. It REPLACES the editor with that language's starter code and restarts the terminal, so do it before you write code, never after. The name can also be a mode of the editor that is not a language the terminal runs (HTML, CSS, JavaScript, Markdown, JSON, YAML, XML, SQL ...): the editor is then coloured and edited as that, and nothing else changes (no starter code, no restart); for a web page write the file as .html in the editor and use preview_open to see it.`},

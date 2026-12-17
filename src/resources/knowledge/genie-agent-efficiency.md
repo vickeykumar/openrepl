@@ -8,3 +8,5 @@ In agent mode the card starts with a plan that the agent ticks off as it goes. I
 At the end the card shows what was checked, what changed, the steps and time used, and Undo this task, which puts everything back as it was unless you changed it since.
 
 When a task uses its steps the card pauses and asks. Carry on continues the same task, up to three times. A GENIE.md in your workspace gives it notes about your project (how to run it, the style, what not to touch); its first part is read at the start of a task.
+
+A big program is written in parts: Genie adds the next part at the end, with no limit on the finished length. An answer that is cut off is asked for again, and that task is not counted against your agent tasks.

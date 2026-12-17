@@ -337,10 +337,12 @@ test("built: a second unreadable answer ends the task, with words for the user",
 });
 
 test("built: an answer cut off at the length limit says so, to the model and to the user", async () => {
-  const t = setup([{ cut: '{"say":"x","actions":[{"type":"editor_write","text":"aaa' }, { cut: '{"say":"x","actions":[{"type":"edi' }]);
+  const t = setup([{ cut: '{"say":"x","actions":[{"type":"editor_write","text":"aaa' }, { cut: '{"say":"x","actions":[{"type":"edi' }, { cut: '{"say":"x","actions":[{"type":"e' }]);
   await t.done(t.runner.start("write a lot"));
-  assert.equal(t.log.requests.length, 2);
+  // a cut-off answer gets one more try than another unreadable one: three in all
+  assert.equal(t.log.requests.length, 3);
   assert.match(t.results(1).not_done[0], /cut off because it was too long/);
+  assert.match(t.results(1).not_done[0], /ONE file/);
   assert.match(t.log.notes[0], /too long for one answer/);
 });
 
@@ -837,7 +839,7 @@ test("built: how a task ended is reported with its reason, and an unreadable ans
   const t = setup(["nope", "still nope"]);
   await t.done(t.runner.start("do a thing"));
   assert.deepEqual(t.log.reports.map((r) => r.outcome), ["unreadable"]);
-  const long = setup([{ cut: '{"say":"x","actions":[{"type":"editor_write","text":"aaa' }, { cut: '{"say":"x","actions":[{"type":"edi' }]);
+  const long = setup([{ cut: '{"say":"x","actions":[{"type":"editor_write","text":"aaa' }, { cut: '{"say":"x","actions":[{"type":"edi' }, { cut: '{"say":"x","actions":[{"type":"e' }]);
   await long.done(long.runner.start("write a lot"));
   assert.deepEqual(long.log.reports.map((r) => r.outcome), ["toolong"]);
 });
