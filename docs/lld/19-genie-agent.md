@@ -297,3 +297,7 @@ A step is one JSON answer, so a whole program (a server and its page) could pass
 5. **A task whose answers were cut off is counted back.** When the page ends a task with outcome `toolong`, `agentLedger.refund` removes its place from the user's hour (the entry in `starts`); at most 3 an hour (`maxAgentRefunds`), so the page cannot ask for endless tasks. The credits the task used stay (that was real use).
 
 Not done: salvaging the complete actions of a cut-off answer; an automatic split of a big file by the page.
+
+## 29. Carrying on counts as a task (2026-12-18)
+
+Eight steps are a task, but "Carry on" after the eighth step went on with the same task and the hour's count stayed the same, so one task could run up to 32 steps (three carries) for the price of one. Now `agentLedger.nextFor` (`agent.go`) adds a place to the user's hour when a carry starts a new stretch of steps (`needSteps`), and refuses the carry with `agent_task_limit` when the hour is full (an admin has no limit). The meter counts the stretch as a task too (`run.more`, `Tasks`). If the model cannot answer that first carried-on step, `undo` gives the place and the carry back. A carry past the credit budget only (steps not used up) is not counted as a task. The Carry on dialog says so ("It counts as another task of your hour."). `nextWith` stays as the no-limit form for tests.
