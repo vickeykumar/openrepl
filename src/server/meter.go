@@ -272,7 +272,7 @@ func noteMeter(g GenieSettings, key string, run *agentRun, model string, used us
 	c := g.creditsFor(model, used)
 	ev := meterEvent{Key: key, Kind: kindChat, Credits: c}
 	if run != nil {
-		ev.Kind, ev.Task, ev.Step, ev.First = kindAgent, run.id, run.total, run.first
+		ev.Kind, ev.Task, ev.Step, ev.First = kindAgent, run.id, run.total, run.first || run.more // a task carried on past its steps counts as a task again
 	}
 	if !meter.add(ev) {
 		return 0

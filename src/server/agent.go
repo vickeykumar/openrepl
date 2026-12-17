@@ -245,6 +245,7 @@ type agentRun struct {
 	total int  // the number of this step in the whole task
 	max   int  // the steps a stretch has
 	first bool // this request started the task, and is charged
+	more  bool // this request carried the task on past its steps: a new stretch of steps, which counts as a task of the hour too
 	uid   string
 }
 
@@ -277,6 +278,13 @@ func (l *agentLedger) next(token, uid string, maxSteps int) (*agentRun, *agentEr
 // the user chose to carry on: it lets the task go on past the steps of its stretch (a new stretch starts)
 // or past its budget (another budget's worth is added), at most maxAgentCarries times.
 func (l *agentLedger) nextWith(token, uid string, maxSteps int, budget float64, carry bool) (*agentRun, *agentError) {
+	return l.nextFor(token, uid, maxSteps, budget, carry, 0)
+}
+
+// nextFor is nextWith with the tasks an hour the user may start (0: no limit). Carrying a task on past its steps starts a
+// new stretch of steps, and that counts as a task of the hour like the first stretch did: eight steps are a task, and a
+// task carried on for eight more is another one. Past the limit it is refused, and the user keeps what is done.
+func (l *agentLedger) nextFor(token, uid string, maxSteps int, budget float64, carry bool, perHour int) (*agentRun, *agentError) {
 	id, ok := l.idOf(token, uid)
 	if !ok {
 		return nil, errAgentInvalid
@@ -291,6 +299,7 @@ func (l *agentLedger) nextWith(token, uid string, maxSteps int, budget float64, 
 	}
 	// failed requests do not use up steps, but they are not free either
 	needSteps := t.steps-t.base >= maxSteps || t.attempts >= 3*maxSteps
+	more := false
 	overBudget := budget > 0 && t.credits >= budget+t.extra
 	if needSteps || overBudget {
 		if !carry {
@@ -302,17 +311,22 @@ func (l *agentLedger) nextWith(token, uid string, maxSteps int, budget float64, 
 		if t.carries >= maxAgentCarries {
 			return nil, errAgentCarries
 		}
+		if needSteps && perHour > 0 && len(l.starts[uid]) >= perHour {
+			return nil, errAgentTasks(perHour)
+		}
 		t.carries++
 		if overBudget {
 			t.extra += budget
 		}
 		if needSteps {
 			t.base, t.attempts, t.started = t.steps, 0, now
+			l.starts[uid] = append(l.starts[uid], now)
+			more = true
 		}
 	}
 	t.steps++
 	t.attempts++
-	return &agentRun{id: id, token: token, step: t.steps - t.base, total: t.steps, max: maxSteps, uid: uid}, nil
+	return &agentRun{id: id, token: token, step: t.steps - t.base, total: t.steps, max: maxSteps, uid: uid, more: more}, nil
 }
 
 // addCredits adds the credits of an answer to its task.
@@ -402,6 +416,15 @@ func (l *agentLedger) undo(r *agentRun) {
 		}
 		return
 	}
+	if r.more {
+		// the carry did not happen: the place it took in the hour and the carry go back, and the stretch with them
+		if list := l.starts[r.uid]; len(list) > 0 {
+			l.starts[r.uid] = list[:len(list)-1]
+		}
+		if t.carries > 0 {
+			t.carries--
+		}
+	}
 	t.steps--
 	if t.steps < t.base {
 		t.base = t.steps
@@ -466,17 +489,13 @@ func agentStart(req *http.Request, body []byte, isAdmin bool) (*agentRun, []byte
 	var aerr *agentError
 	ent := entitlementsOf(g, uid, isAdmin)
 	if token == "" {
-		perHour := g.agentTasksPerHour()
-		if isAdmin {
-			perHour = 0
-		}
-		run, aerr = agents.begin(uid, perHour, g.agentMaxSteps())
+		run, aerr = agents.begin(uid, perHourOf(g, isAdmin), g.agentMaxSteps())
 	} else {
 		var carry bool
 		if raw, ok := in["agent_carry"]; ok {
 			json.Unmarshal(raw, &carry)
 		}
-		run, aerr = agents.nextWith(token, uid, g.agentMaxSteps(), ent.BudgetPerTask, carry)
+		run, aerr = agents.nextFor(token, uid, g.agentMaxSteps(), ent.BudgetPerTask, carry, perHourOf(g, isAdmin))
 	}
 	if aerr != nil {
 		return nil, nil, aerr
@@ -487,6 +506,14 @@ func agentStart(req *http.Request, body []byte, isAdmin bool) (*agentRun, []byte
 		return nil, nil, &agentError{http.StatusBadRequest, "invalid_request_error", "invalid_request", "The request could not be read."}
 	}
 	return run, out, nil
+}
+
+// perHourOf is the tasks an hour a user may start (0: no limit, for an admin).
+func perHourOf(g GenieSettings, isAdmin bool) int {
+	if isAdmin {
+		return 0
+	}
+	return g.agentTasksPerHour()
 }
 
 // agentBody is the body to send on for a step: the server's own instructions

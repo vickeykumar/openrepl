@@ -709,7 +709,7 @@ export class AgentRunner {
         reading.set("done", "Paused: " + (res.code === "agent_budget" ? "the task's budget" : "the step limit"));
         const more = await this.askCarryOn(
           res.code === "agent_budget" ? "This task has used its budget" : "Paused at the step limit",
-          res.error + (res.code === "agent_step_limit" ? " Carry on continues this same task with everything it has read." : ""),
+          res.error + (res.code === "agent_step_limit" ? " Carry on continues this same task with everything it has read, and counts as another task of your hour." : ""),
           "Carry on"
         );
         if (!more || this.stopped) return "end";
@@ -2604,7 +2604,7 @@ export class AgentRunner {
         // no estimate
       }
     }
-    const more = await this.askCarryOn("Paused at the step limit", text + ".", "Carry on");
+    const more = await this.askCarryOn("Paused at the step limit", text + ". It counts as another task of your hour.", "Carry on");
     if (!more || this.stopped) return "end";
     t.carry = true;
     t.carries++;

@@ -484,8 +484,50 @@ func TestCarryingOnThroughTheProxyKeepsTheStepsOfEachStretch(t *testing.T) {
 	if strings.Contains(w.Body.String(), "agent_carry") {
 		t.Error("the carry flag went to the model")
 	}
-	// the record counts the steps of the whole task, none twice
-	if r := meter.month("u:uid-ann"); r.Steps != 3 || r.Tasks != 1 {
+	// the record counts the steps of the whole task, none twice; the carried-on stretch is a task again (eight steps are a task)
+	if r := meter.month("u:uid-ann"); r.Steps != 3 || r.Tasks != 2 {
 		t.Errorf("the record: %+v", r)
+	}
+}
+
+func TestCarryingOnPastTheStepsCountsAsAnotherTaskOfTheHour(t *testing.T) {
+	l, _ := testLedger()
+	run, _ := l.begin("u1", 3, 2)
+	l.nextFor(run.token, "u1", 2, 0, false, 3)
+	if used, _ := l.started("u1"); used != 1 {
+		t.Fatalf("one task after its steps: %d", used)
+	}
+	// the steps are used up: carrying on is a second task
+	r, err := l.nextFor(run.token, "u1", 2, 0, true, 3)
+	if err != nil || !r.more || r.first {
+		t.Fatalf("carry on: %+v %v", r, err)
+	}
+	if used, _ := l.started("u1"); used != 2 {
+		t.Errorf("after carrying on: %d, want 2", used)
+	}
+	// a step inside the stretch costs no more
+	l.nextFor(run.token, "u1", 2, 0, false, 3)
+	if used, _ := l.started("u1"); used != 2 {
+		t.Errorf("a step of the stretch: %d", used)
+	}
+	// a carry that fails gives the place back
+	l.nextFor(run.token, "u1", 2, 0, true, 3)
+	if used, _ := l.started("u1"); used != 3 {
+		t.Fatalf("second carry: %d", used)
+	}
+	l.undo(&agentRun{id: run.id, uid: "u1", more: true})
+	if used, _ := l.started("u1"); used != 2 {
+		t.Errorf("after undo: %d", used)
+	}
+	// at the limit the carry is refused, and the task stays as it was
+	l2, _ := testLedger()
+	a, _ := l2.begin("u2", 2, 1)
+	l2.begin("u2", 2, 1)
+	if _, err := l2.nextFor(a.token, "u2", 1, 0, true, 2); err == nil || err.Code != "agent_task_limit" {
+		t.Errorf("a carry at the limit: %v", err)
+	}
+	// no limit (an admin): never refused
+	if _, err := l2.nextFor(a.token, "u2", 1, 0, true, 0); err != nil {
+		t.Errorf("an admin's carry: %v", err)
 	}
 }
